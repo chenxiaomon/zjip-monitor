@@ -14,6 +14,9 @@
 补正次数、最近变化直接写数值——补正次数要合并变更日志和补正通知书两处来源，
 公式表达不了。
 
+「预计出证」只填公示中的申请，按 src/publicity 推算（和登记记录页同一个日期）。
+这是推算值、不是平台给的，台账又常转给客户，所以表头带批注说明「以平台为准」。
+
 「记录消失」不进台账：那是抓取异常的提示，不是登记进度。
 """
 
@@ -23,11 +26,12 @@ import io
 import re
 import zipfile
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 import xlsxwriter
 from xlsxwriter.utility import xl_rowcol_to_cell
 
+from src import publicity
 from src.scraper import decode_status, int_or_none
 
 _SHANGHAI = timezone(timedelta(hours=8))
@@ -87,9 +91,17 @@ _COUNT = "0;-0;-"  # 0 显示成「-」
 
 _RECORD_COLUMNS = (  # 表头，列宽
     ("序号", 25.13), ("公司", 12.75), ("登记编号", 20), ("数据名称", 58), ("业务类别", 17),
-    ("申请日期", 12), ("状态", 10), ("补正次数", 10), ("最近变更时间", 17), ("最近变化", 14),
-    ("备注", 24),
+    ("申请日期", 12), ("状态", 10), ("预计出证", 15), ("补正次数", 10), ("最近变更时间", 17),
+    ("最近变化", 14), ("备注", 24),
 )
+_EXPECT_COL = 7  # 「预计出证」，紧跟「状态」
+_EXPECT_NOTE = (
+    f"预计出证：公示中的申请按公示期 {publicity.WORKDAYS} 个工作日推算（《浙江省数据知识产权登记办法（试行）》）。"
+    "公示开始那天算第 1 个工作日，节假日按国务院放假安排扣除，没有异议的话平台在这一天凌晨出证。\n"
+    "推算值，以平台为准：公示期内有异议的，平台暂停，不会按这个日期出证。\n"
+    "日期后注「约」的：那一年的放假安排还没录入，只扣了周末，遇到节假日会偏早。"
+)
+_APPROX_DAY = 'yyyy-mm-dd"（约）"'
 _CHANGE_COLUMNS = (
     ("序号", 14), ("变更时间", 17), ("公司", 12), ("登记编号", 20), ("数据名称", 54),
     ("变更前", 10), ("变更后", 10), ("变化说明", 14),
@@ -336,6 +348,7 @@ def _write_records(wb, f: _Formats, company: str, records: list[dict], changes: 
             "category": str(rec.get("dataRegDataType") or ""),
             "apply": _beijing(rec.get("dataRegApplyTime")),
             "status": status,
+            "expect": publicity.expected_for(rec),
             "corrections": correction_count(status, mine, noticed.get(reg_no, 0)),
             "latest": latest,
         })
@@ -391,11 +404,14 @@ def _write_records(wb, f: _Formats, company: str, records: list[dict], changes: 
                    f(bold=True, font_size=22, font_name="黑体", font_color="#595959", align="left"))
     for c, (title, _) in enumerate(_RECORD_COLUMNS):
         ws.write_string(header, c, title, head)
+    ws.write_comment(header, _EXPECT_COL, _EXPECT_NOTE,
+                     {"author": "系统", "font_name": "宋体", "font_size": 10, "x_scale": 3.2, "y_scale": 2.6})
 
     center = f(align="center", **_BORDER)
     day = f(num_format="yyyy-mm-dd", align="center", **_BORDER)
     minute = f(num_format="yyyy-mm-dd hh:mm", align="center", **_BORDER)
     bold = f(bold=True, align="center", **_BORDER)
+    approx_day = f(num_format=_APPROX_DAY, align="center", **_BORDER)
     for i, row in enumerate(rows):
         r = first + i
         ws.write_number(r, 0, i + 1, center)
@@ -408,15 +424,21 @@ def _write_records(wb, f: _Formats, company: str, records: list[dict], changes: 
         else:
             ws.write_blank(r, 5, None, day)
         ws.write_string(r, 6, row["status"], bold)
-        ws.write_number(r, 7, row["corrections"], count)
+        expect = row["expect"]
+        if expect:  # 写成日期（能排序、筛选）；「约」放在数字格式里
+            ws.write_datetime(r, _EXPECT_COL, datetime.combine(expect.issue_on, time()),
+                              approx_day if expect.approx else day)
+        else:
+            ws.write_blank(r, _EXPECT_COL, None, day)
+        ws.write_number(r, 8, row["corrections"], count)
         latest = row["latest"]
         if latest:
-            ws.write_datetime(r, 8, latest.at, minute)
-            ws.write_string(r, 9, latest.note, center)
+            ws.write_datetime(r, 9, latest.at, minute)
+            ws.write_string(r, 10, latest.note, center)
         else:
-            ws.write_blank(r, 8, None, minute)
-            ws.write_blank(r, 9, None, center)
-        ws.write_blank(r, 10, None, text)
+            ws.write_blank(r, 9, None, minute)
+            ws.write_blank(r, 10, None, center)
+        ws.write_blank(r, 11, None, text)
 
     _row_colors(wb, ws, first, end, "D", (6, 6), len(_RECORD_COLUMNS))
     _setup_sheet(ws, _RECORD_COLUMNS, "#5B9BD5", header, last)
