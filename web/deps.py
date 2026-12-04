@@ -15,6 +15,7 @@ from markupsafe import Markup
 
 from fastapi.templating import Jinja2Templates
 
+from src import publicity
 # Single definition lives next to AUDIT_STATUS/decode_status so page
 # rendering and snapshot diffing can never disagree about a status code.
 from src.scraper import AUDIT_STATUS, int_or_none  # noqa: F401  (re-exported for routes/templates)
@@ -302,6 +303,44 @@ def cert_label(days_left: int, valid_to: str) -> str:
     return f"{valid_to} 到期 · 剩 {days_left} 天"
 
 
+_WEEKDAYS = "一二三四五六日"
+
+
+def weekday_cn(d) -> str:
+    """date → '周四'."""
+    return "周" + _WEEKDAYS[d.weekday()]
+
+
+def expect_label(e) -> str:
+    """公示中的预计出证日（src/publicity.Expected）：'预计 12-17 出证' /
+    '预计今天出证' / '预计 12-04 出证 · 已过 2 天'；放假安排没录入的年份写「约」。"""
+    word = "约" if e.approx else "预计"
+    when = e.issue_on.strftime("%m-%d")
+    if e.days_left == 0:
+        return f"{word}今天出证"
+    if e.days_left < 0:
+        return f"{word} {when} 出证 · 已过 {-e.days_left} 天"
+    return f"{word} {when} 出证"
+
+
+def expect_class(e) -> str:
+    """还没到：蓝；今天：绿；过了还在公示中：黄。"""
+    if e.days_left < 0:
+        return "pill-warn"
+    return "pill-good" if e.days_left == 0 else "pill-info"
+
+
+def expect_note(e) -> str:
+    """怎么数出来的，给标签的 title。"""
+    text = (f"公示 {e.start:%m-%d} 起算，第 {publicity.WORKDAYS} 个工作日是 {e.last_day:%m-%d}，"
+            "没有异议的话平台当晚 1 点左右出证（工作日按国务院放假安排，调休上班的周末也算）")
+    if e.days_left < 0:
+        text += "。过了预计日还在公示中：可能有人提了异议、平台还没处理，或者这家企业最近没巡检上"
+    if e.approx:
+        text += f"。{'、'.join(map(str, e.missing_years))} 年的放假安排还没录入，只扣了周末，可能偏早"
+    return text
+
+
 # The page templates and the mini program's JSON use the same words, so
 # they live here rather than in a template.
 NOTICE_KIND_LABELS: dict[str, str] = {
@@ -325,6 +364,11 @@ def scan_kind_label(status: str | None) -> str:
 templates.env.globals["urgency_class"] = urgency_class
 templates.env.globals["due_label"] = due_label
 templates.env.globals["cert_label"] = cert_label
+templates.env.globals["expect_label"] = expect_label
+templates.env.globals["expect_class"] = expect_class
+templates.env.globals["expect_note"] = expect_note
+templates.env.globals["PUBLICITY_WORKDAYS"] = publicity.WORKDAYS
+templates.env.filters["weekday_cn"] = weekday_cn
 templates.env.globals["NOTICE_KIND_LABELS"] = NOTICE_KIND_LABELS
 templates.env.globals["scan_kind_label"] = scan_kind_label
 templates.env.filters["fmt_time"] = _fmt_time
