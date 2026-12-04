@@ -64,7 +64,8 @@ def _change(ts, reg_no, name, old, new, kind="changed"):
 
 RECORDS = [
     {"dataRegNo": "R003", "dataRegName": "数据丙", "dataRegAuditStatus": 3,
-     "dataRegApplyTime": _ms("2026-09-20"), "dataRegDataType": "视觉检测", "id": 3},
+     "dataRegApplyTime": _ms("2026-09-20"), "dataRegDataType": "视觉检测", "id": 3,
+     "dataRegPublicStartTime": _ms("2026-12-03")},  # 公示中 → 预计 2026-12-17 出证
     {"dataRegNo": "R001", "dataRegName": "数据甲", "dataRegAuditStatus": 7,
      "dataRegApplyTime": _ms("2026-09-01"), "dataRegDataType": "注塑工艺", "id": 1},
     {"dataRegNo": "R002", "dataRegName": "数据乙", "dataRegAuditStatus": 12,
@@ -113,23 +114,74 @@ def test_overview_counts_each_status_with_formula_and_cached_result(book):
 
 def test_detail_rows_by_application_date_with_corrections_and_latest_change(book):
     s = book["登记明细"]
-    assert [_val(s, f"{c}11") for c in "ABCDEFGHIJK"] == [
-        "序号", "公司", "登记编号", "数据名称", "业务类别", "申请日期", "状态", "补正次数",
+    assert [_val(s, f"{c}11") for c in "ABCDEFGHIJKL"] == [
+        "序号", "公司", "登记编号", "数据名称", "业务类别", "申请日期", "状态", "预计出证", "补正次数",
         "最近变更时间", "最近变化", "备注"]
     assert [_val(s, f"C{r}") for r in range(12, 17)] == ["R001", "R002", "R003", "R004", "R005"]
     r001, r002, r003, r004, r005 = range(12, 17)
     assert _val(s, f"E{r001}") == "注塑工艺"  # 业务类别 = 平台的「数据类型」
     assert _day(_val(s, f"F{r001}")) == "2026-09-01 00:00"
     # 1 → 12: both are 待审核 — the platform moved it along inside review.
-    assert (_val(s, f"G{r002}"), _val(s, f"J{r002}")) == ("待审核", "审核环节更新")
-    assert _day(_val(s, f"I{r002}")) == "2026-11-08 20:21"
-    assert _val(s, f"H{r002}") == "1"  # went into 待补正 once
+    assert (_val(s, f"G{r002}"), _val(s, f"K{r002}")) == ("待审核", "审核环节更新")
+    assert _day(_val(s, f"J{r002}")) == "2026-11-08 20:21"
+    assert _val(s, f"I{r002}") == "1"  # went into 待补正 once
     # A change logged before the record got its number still belongs to it.
-    assert _val(s, f"J{r001}") == "登记成功"
-    assert _val(s, f"I{r003}") is None and _val(s, f"H{r003}") == "0"
-    assert _val(s, f"J{r004}") == "公示中→待发证"
+    assert _val(s, f"K{r001}") == "登记成功"
+    assert _val(s, f"J{r003}") is None and _val(s, f"I{r003}") == "0"
+    assert _val(s, f"K{r004}") == "公示中→待发证"
     # Two correction notices on file beat the single entry in the change log.
-    assert (_val(s, f"H{r005}"), _val(s, f"J{r005}")) == ("2", "新增申请")
+    assert (_val(s, f"I{r005}"), _val(s, f"K{r005}")) == ("2", "新增申请")
+
+
+def test_expected_certificate_date_only_for_records_in_publicity(book):
+    s = book["登记明细"]
+    r001, r002, r003, r004, r005 = range(12, 17)
+    # Same date as the records page: 公示 from 12-03 (day 1), 10th workday 12-16, cert 12-17 ~01:00.
+    assert _day(_val(s, f"H{r003}")) == "2026-12-17 00:00"
+    for r in (r001, r002, r004, r005):  # 登记成功 / 待审核 / 待发证 / 待审核: blank
+        assert _val(s, f"H{r}") is None
+
+
+def _style(data: bytes, ref: str) -> str:
+    """The number format a 登记明细 cell is shown with."""
+    z = zipfile.ZipFile(BytesIO(data))
+    sheet = ET.fromstring(z.read("xl/worksheets/sheet1.xml"))
+    cell = next(c for c in sheet.iter(_M + "c") if c.get("r") == ref)
+    styles = ET.fromstring(z.read("xl/styles.xml"))
+    xf = styles.find(_M + "cellXfs")[int(cell.get("s") or 0)]
+    custom = {n.get("numFmtId"): n.get("formatCode") for n in styles.iter(_M + "numFmt")}
+    return custom.get(xf.get("numFmtId"), xf.get("numFmtId"))
+
+
+def test_expected_date_is_marked_approximate_when_the_year_has_no_holiday_list():
+    from src import publicity
+    year = max(publicity.ARRANGEMENTS) + 1
+    recs = [
+        {"dataRegNo": "K1", "dataRegName": "录入了放假安排的", "dataRegAuditStatus": 3,
+         "dataRegApplyTime": _ms("2026-09-01"), "dataRegPublicStartTime": _ms("2026-12-03")},
+        {"dataRegNo": "K2", "dataRegName": "没录入的年份", "dataRegAuditStatus": 3,
+         "dataRegApplyTime": _ms("2026-09-02"), "dataRegPublicStartTime": _ms(f"{year}-03-01")},
+    ]
+    data = ledger.build_ledger("示例公司", recs, [])
+    s = read_xlsx(data)["登记明细"]
+    header = next(r for r in range(1, 30) if _val(s, f"A{r}") == "序号")
+    k1, k2 = header + 1, header + 2
+    expected = publicity.expected_for(recs[1]).issue_on
+    assert _day(_val(s, f"H{k2}"))[:10] == expected.isoformat()  # still a date: sorts and filters
+    assert _style(data, f"H{k1}") == "yyyy-mm-dd"
+    assert _style(data, f"H{k2}") == 'yyyy-mm-dd"（约）"'
+
+
+def test_expected_column_header_says_it_is_an_estimate():
+    data = ledger.build_ledger("示例公司", RECORDS, CHANGES)
+    z = zipfile.ZipFile(BytesIO(data))
+    comments = [n for n in z.namelist() if n.startswith("xl/comments")]
+    assert len(comments) == 1
+    root = ET.fromstring(z.read(comments[0]))
+    (comment,) = root.iter(_M + "comment")
+    assert comment.get("ref") == "H11"
+    text = "".join(t.text or "" for t in comment.iter(_M + "t"))
+    assert "10 个工作日推算" in text and "以平台为准" in text and "约" in text
 
 
 def test_a_name_that_looks_like_a_formula_stays_text(book):
