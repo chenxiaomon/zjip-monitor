@@ -58,7 +58,8 @@ def test_csv_export_respects_filters_and_visibility(many_records, web_client, lo
     assert re.match(r'attachment; filename="records-\d{8}\.csv"', resp.headers["content-disposition"])
     assert resp.text.startswith("﻿公司,账号,登记编号")
     rows = list(csv.reader(io.StringIO(resp.text.lstrip("﻿"))))
-    assert rows[0] == ["公司", "账号", "登记编号", "数据名称", "行业", "申请时间", "状态", "补正截止", "证书到期", "附件数"]
+    assert rows[0] == ["公司", "账号", "登记编号", "数据名称", "行业", "申请时间", "状态", "补正截止", "证书到期",
+                       "预计出证", "附件数"]
     assert len(rows) == 61 and all(r[1] == "ua1" for r in rows[1:])
     assert rows[1][2] == "A59"  # newest application first, like the page
 

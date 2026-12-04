@@ -12,6 +12,7 @@
       <div class="row row-wrap gap-2 mt-2">
         <span class="pill s-pill-{{ status_class(status_code) }}">{{ status_label }}</span>
         {% if due %}<span class="pill {{ urgency_class(due.urgency) }}">{{ due_label(due.days_left, due.deadline) }}</span>{% endif %}
+        {% if expect %}<span class="pill {{ expect_class(expect) }}" title="{{ expect_note(expect) }}">{{ expect_label(expect) }}</span>{% endif %}
         <a href="{{ detail_url(reg_no) }}" target="_blank" rel="noopener" class="mono xs link row gap-1" style="display:inline-flex"
            title="在官网打开详情页（需登录平台）">{{ reg_no }}{{ icon('external-link') }}</a>
         {% if request.state.user and request.state.user.role in ('admin', 'operator') %}
@@ -51,6 +52,25 @@
       <p class="sm muted">没能从补正通知书里读出截止日期，请打开通知书核对。</p>
       {% endif %}
       {% if due.reasons %}<div class="reasons mt-2">{{ due.reasons }}</div>{% endif %}
+    </section>
+    {% endif %}
+
+    {% if expect %}
+    <section class="drawer-section">
+      <h3>{{ icon('hourglass-high') }}公示</h3>
+      <p class="sm">
+        公示从 <b class="nowrap">{{ expect.start }}（{{ expect.start | weekday_cn }}）</b>算起，第 {{ PUBLICITY_WORKDAYS }} 个工作日是
+        <span class="nowrap">{{ expect.last_day }}（{{ expect.last_day | weekday_cn }}）</span>。没有异议的话，平台在
+        <b><span class="nowrap">{{ expect.issue_on }}（{{ expect.issue_on | weekday_cn }}）</span>凌晨 1 点左右</b>出证，之后的第一轮巡检会抓到。
+      </p>
+      {# divs, not p: .drawer-section p zeroes the margin that mt-2 sets #}
+      {% if expect.days_left < 0 %}
+      <div class="sm warn mt-2">已经过了预计出证日 {{ -expect.days_left }} 天，还是公示中：可能有人提了异议、平台还没处理，或者这家企业最近没巡检上（看上面的快照时间），可以去平台看看。</div>
+      {% endif %}
+      {% if expect.approx %}
+      <div class="xs muted mt-2">{{ expect.missing_years | join('、') }} 年的放假安排还没录入，这个日期只扣了周末，遇到节假日会偏早。</div>
+      {% endif %}
+      <div class="xs faint mt-2">公示期 {{ PUBLICITY_WORKDAYS }} 个工作日（《浙江省数据知识产权登记办法（试行）》），开始那天算第 1 天；工作日按国务院放假安排算，调休上班的周末也算。</div>
     </section>
     {% endif %}
 

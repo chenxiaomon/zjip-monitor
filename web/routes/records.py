@@ -27,7 +27,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from starlette.background import BackgroundTask
 
-from src import diskstat, todo
+from src import diskstat, publicity, todo
 from src.archive_policy import TERMINAL_STATUSES
 from src.scraper import AUDIT_STATUS, decode_status
 from web.auth import allowed_usernames, shown_accounts, visible_accounts
@@ -284,6 +284,8 @@ def _fill_details(rows: list[dict]) -> list[dict]:
         # 待补正 → the notice's deadline; 登记成功 → certificate expiry when near
         row["due"] = todo.correction_for(acc, r) if reg_no else None
         row["renewal"] = todo.renewal_for(acc, r) if reg_no else None
+        # 公示中 → the day the platform should issue the certificate
+        row["expect"] = publicity.expected_for(r)
     return rows
 
 
@@ -508,6 +510,7 @@ def record_detail_data(request: Request, acc, snap: dict, record: dict) -> dict:
         "update_time": _ms_to_datetime(record.get("updateTime")),
         "due": todo.correction_for(acc, record),
         "cert": todo.renewal_for(acc, record, window=None),
+        "expect": publicity.expected_for(record),
         "notices": todo.notices_of(acc.company, reg_no),
         "attachments": list_attachments(acc.company, reg_no),
         "archived": archived_attachments(acc.company, reg_no),
@@ -530,7 +533,15 @@ def record_detail(request: Request, account: str | None = None, reg_no: str | No
     return templates.TemplateResponse(request, "_partials/record_drawer.html", ctx)
 
 
-_CSV_HEADER = ["公司", "账号", "登记编号", "数据名称", "行业", "申请时间", "状态", "补正截止", "证书到期", "附件数"]
+_CSV_HEADER = ["公司", "账号", "登记编号", "数据名称", "行业", "申请时间", "状态", "补正截止", "证书到期",
+               "预计出证", "附件数"]
+
+
+def _expect_cell(e) -> str:
+    """CSV 的「预计出证」：日期；放假安排没录入、只扣了周末的，后面注「（约）」。"""
+    if e is None:
+        return ""
+    return e.issue_on.isoformat() + ("（约）" if e.approx else "")
 
 
 @router.get("/records.csv")
@@ -566,6 +577,7 @@ def records_csv(
             r["status_label"],
             (r["due"].deadline or "") if r["due"] else "",
             r["renewal"].valid_to if r["renewal"] else "",
+            _expect_cell(r["expect"]),
             len(r["attachments"]) + len(r["archived"]),
         ])
     if picked:

@@ -37,6 +37,8 @@
       {% elif r.renewal %}
       <span class="pill pill-xs {{ urgency_class('overdue' if r.renewal.expired else 'unknown') }}"
             title="登记证书有效期至 {{ r.renewal.valid_to }}，期满前六个月内可续展">{% if r.renewal.expired %}证书已过期{% else %}{{ r.renewal.valid_to[5:] }} 到期{% endif %}</span>
+      {% elif r.expect %}
+      <span class="pill pill-xs {{ expect_class(r.expect) }}" title="{{ expect_note(r.expect) }}">{{ expect_label(r.expect) }}</span>
       {% endif %}
     </td>
     <td class="xs nowrap">
